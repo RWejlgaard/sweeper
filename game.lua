@@ -38,6 +38,11 @@ function Game.load(difficulty)
     Game.gameOverHoverButton = nil -- Track which game over button is hovered
     Game.uiHoverButton = nil -- Track which UI button is hovered (restart/menu)
 
+    -- Explosion effects
+    Game.explosions = {}
+    Game.pendingExplosions = {}
+    Game.screenShake = {x = 0, y = 0, intensity = 0}
+
     -- Calculate cell size and offset to center the board
     local sw, sh = love.graphics.getDimensions()
     local uiHeight = 80
@@ -56,9 +61,105 @@ function Game.load(difficulty)
     Game.offsetY = ((sh - uiHeight) - Game.boardHeight) / 2 + uiHeight
 end
 
+function Game.createExplosion(x, y)
+    local px = Game.offsetX + (x - 1) * Game.cellSize + Game.cellSize / 2
+    local py = Game.offsetY + (y - 1) * Game.cellSize + Game.cellSize / 2
+
+    local explosion = {
+        x = px,
+        y = py,
+        particles = {},
+        lifetime = 0,
+        maxLifetime = 1.5
+    }
+
+    -- Create particles
+    local particleCount = math.random(30, 50)
+    for i = 1, particleCount do
+        local angle = (math.pi * 2 * i) / particleCount + math.random() * 0.3
+        local speed = math.random(50, 200)
+        local size = math.random(2, 6)
+
+        table.insert(explosion.particles, {
+            x = px,
+            y = py,
+            vx = math.cos(angle) * speed,
+            vy = math.sin(angle) * speed,
+            size = size,
+            life = 1.0,
+            color = {
+                math.random(80, 100) / 100,
+                math.random(20, 40) / 100,
+                math.random(0, 20) / 100
+            }
+        })
+    end
+
+    table.insert(Game.explosions, explosion)
+
+    -- Add screen shake
+    Game.screenShake.intensity = math.min(Game.screenShake.intensity + 5, 20)
+end
+
+function Game.scheduleExplosion(x, y, delay)
+    table.insert(Game.pendingExplosions, {
+        x = x,
+        y = y,
+        delay = delay
+    })
+end
+
 function Game.update(dt)
     if Game.state == "playing" then
         Game.timer = Game.timer + dt
+    end
+
+    -- Update pending explosions
+    for i = #Game.pendingExplosions, 1, -1 do
+        local pending = Game.pendingExplosions[i]
+        pending.delay = pending.delay - dt
+
+        if pending.delay <= 0 then
+            Game.createExplosion(pending.x, pending.y)
+            table.remove(Game.pendingExplosions, i)
+        end
+    end
+
+    -- Update explosions
+    for i = #Game.explosions, 1, -1 do
+        local explosion = Game.explosions[i]
+        explosion.lifetime = explosion.lifetime + dt
+
+        -- Update particles
+        for j = #explosion.particles, 1, -1 do
+            local p = explosion.particles[j]
+            p.x = p.x + p.vx * dt
+            p.y = p.y + p.vy * dt
+            p.vy = p.vy + 200 * dt -- Gravity
+            p.life = p.life - dt * 0.8
+
+            if p.life <= 0 then
+                table.remove(explosion.particles, j)
+            end
+        end
+
+        -- Remove explosion when done
+        if explosion.lifetime > explosion.maxLifetime then
+            table.remove(Game.explosions, i)
+        end
+    end
+
+    -- Update screen shake
+    if Game.screenShake.intensity > 0 then
+        Game.screenShake.x = (math.random() - 0.5) * Game.screenShake.intensity
+        Game.screenShake.y = (math.random() - 0.5) * Game.screenShake.intensity
+        Game.screenShake.intensity = Game.screenShake.intensity * 0.9
+
+        if Game.screenShake.intensity < 0.1 then
+            Game.screenShake.intensity = 0
+            Game.screenShake.x = 0
+            Game.screenShake.y = 0
+        end
     end
 
     local mx, my = love.mouse.getPosition()
@@ -127,6 +228,10 @@ end
 function Game.draw()
     local sw, sh = love.graphics.getDimensions()
 
+    -- Apply screen shake
+    love.graphics.push()
+    love.graphics.translate(Game.screenShake.x, Game.screenShake.y)
+
     -- Background
     love.graphics.setColor(colors.background)
     love.graphics.rectangle("fill", 0, 0, sw, sh)
@@ -141,7 +246,26 @@ function Game.draw()
         end
     end
 
-    -- Game over overlay
+    -- Draw explosions
+    for _, explosion in ipairs(Game.explosions) do
+        for _, p in ipairs(explosion.particles) do
+            love.graphics.setColor(p.color[1], p.color[2], p.color[3], p.life)
+            love.graphics.circle("fill", p.x, p.y, p.size)
+        end
+
+        -- Draw expanding shockwave ring
+        if explosion.lifetime < 0.5 then
+            local alpha = 1 - (explosion.lifetime / 0.5)
+            local radius = explosion.lifetime * 100
+            love.graphics.setColor(1, 0.5, 0, alpha * 0.8)
+            love.graphics.setLineWidth(3)
+            love.graphics.circle("line", explosion.x, explosion.y, radius)
+        end
+    end
+
+    love.graphics.pop()
+
+    -- Game over overlay (no shake)
     if Game.state == "won" or Game.state == "lost" then
         Game.drawGameOver()
     end
@@ -388,6 +512,30 @@ function Game.mousepressed(x, y, button)
             -- Chord reveal
             if Game.board:chordReveal(cellX, cellY) then
                 Game.state = "lost"
+                -- Create sequential explosions based on distance from center
+                local mines = {}
+                for y = 1, Game.board.height do
+                    for x = 1, Game.board.width do
+                        if Game.board.cells[y][x].isMine then
+                            local dist = math.sqrt((x - cellX)^2 + (y - cellY)^2)
+                            table.insert(mines, {x = x, y = y, dist = dist})
+                        end
+                    end
+                end
+
+                -- Sort by distance
+                table.sort(mines, function(a, b) return a.dist < b.dist end)
+
+                -- Schedule explosions with delays
+                for i, mine in ipairs(mines) do
+                    local delay = (i - 1) * 0.08
+                    if delay == 0 then
+                        Game.createExplosion(mine.x, mine.y)
+                    else
+                        Game.scheduleExplosion(mine.x, mine.y, delay)
+                    end
+                end
+
                 Game.board:revealAllMines()
             elseif Game.board:checkWin() then
                 Game.state = "won"
@@ -396,6 +544,29 @@ function Game.mousepressed(x, y, button)
             -- Normal reveal
             if Game.board:revealCell(cellX, cellY) then
                 Game.state = "lost"
+                -- Create explosion at the clicked mine immediately
+                Game.createExplosion(cellX, cellY)
+
+                -- Create sequential explosions for other mines based on distance
+                local mines = {}
+                for y = 1, Game.board.height do
+                    for x = 1, Game.board.width do
+                        if Game.board.cells[y][x].isMine and (x ~= cellX or y ~= cellY) then
+                            local dist = math.sqrt((x - cellX)^2 + (y - cellY)^2)
+                            table.insert(mines, {x = x, y = y, dist = dist})
+                        end
+                    end
+                end
+
+                -- Sort by distance
+                table.sort(mines, function(a, b) return a.dist < b.dist end)
+
+                -- Schedule explosions with delays
+                for i, mine in ipairs(mines) do
+                    local delay = i * 0.08
+                    Game.scheduleExplosion(mine.x, mine.y, delay)
+                end
+
                 Game.board:revealAllMines()
             elseif Game.board:checkWin() then
                 Game.state = "won"

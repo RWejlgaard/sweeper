@@ -42,13 +42,7 @@ macos-pkg: love-pkg
 	rm .tmp/sweeper.app/Contents/Info.plist.bak
 	cd .tmp && zip -ry ../dist/sweeper-macos.zip sweeper.app
 
-steamdeck: clean linux-pkg
-	ssh deck@192.168.1.137 -- "rm -rf Games/sweeper; mkdir Games/sweeper"
-	scp dist/sweeper-x86_64.AppImage deck@192.168.1.137:Games/sweeper/
-
 run:
 	love .
 
 dist: clean win64-pkg linux-pkg macos-pkg
-	rm dist/*.love
-	scp -r dist/* root@helsinki-a:/srv/pez.sh/public/sweeper/
