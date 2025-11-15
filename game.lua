@@ -1,4 +1,5 @@
 local Board = require("board")
+local Highscores = require("highscores")
 
 local Game = {}
 
@@ -37,6 +38,7 @@ function Game.load(difficulty)
     Game.hoverY = nil
     Game.gameOverHoverButton = nil -- Track which game over button is hovered
     Game.uiHoverButton = nil -- Track which UI button is hovered (restart/menu)
+    Game.isNewHighscore = false -- Track if this game achieved a new highscore
 
     -- Explosion effects
     Game.explosions = {}
@@ -443,6 +445,13 @@ function Game.drawGameOver()
     local timeText = string.format("Time: %d seconds", math.floor(Game.timer))
     love.graphics.printf(timeText, boxX, boxY + 120, boxWidth, "center")
 
+    -- New highscore message
+    if Game.state == "won" and Game.isNewHighscore then
+        love.graphics.setFont(Fonts.small)
+        love.graphics.setColor(colors.win)
+        love.graphics.printf("NEW PERSONAL BEST!", boxX, boxY + 160, boxWidth, "center")
+    end
+
     -- Buttons
     local buttonWidth = 200
     local buttonHeight = 50
@@ -539,6 +548,7 @@ function Game.mousepressed(x, y, button)
                 Game.board:revealAllMines()
             elseif Game.board:checkWin() then
                 Game.state = "won"
+                Game.isNewHighscore = Highscores.checkAndUpdate(Game.difficulty.name, Game.timer)
             end
         else
             -- Normal reveal
@@ -570,6 +580,7 @@ function Game.mousepressed(x, y, button)
                 Game.board:revealAllMines()
             elseif Game.board:checkWin() then
                 Game.state = "won"
+                Game.isNewHighscore = Highscores.checkAndUpdate(Game.difficulty.name, Game.timer)
             end
         end
     elseif button == 2 then

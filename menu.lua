@@ -1,3 +1,5 @@
+local Highscores = require("highscores")
+
 local Menu = {}
 
 local difficulties = {
@@ -18,6 +20,7 @@ local customInputs = {
     activeInput = nil  -- "width", "height", "mines", or nil
 }
 local validationError = nil
+local cachedHighscores = nil  -- Cache highscores to avoid reading file on every frame
 
 -- Dark theme colors
 local colors = {
@@ -36,6 +39,8 @@ function Menu.load()
     customHoverButton = nil
     customInputs.activeInput = nil
     validationError = nil
+    -- Reload highscores from file when returning to menu
+    cachedHighscores = Highscores.load()
 end
 
 function Menu.update(dt)
@@ -150,6 +155,21 @@ function Menu.draw()
                 text = diff.name .. "\n" .. diff.width .. "x" .. diff.height .. " • " .. diff.mines .. " mines"
             end
             love.graphics.printf(text, buttonX, buttonY + (diff.isCustom and 18 or 10), buttonWidth, "center")
+
+            -- Display best time next to button (only for non-custom difficulties)
+            if not diff.isCustom then
+                -- Use cached highscores if available, otherwise load them
+                if not cachedHighscores then
+                    cachedHighscores = Highscores.load()
+                end
+                local bestTime = cachedHighscores[diff.name]
+                if bestTime then
+                    local bestTimeStr = Highscores.formatTime(bestTime)
+                    love.graphics.setFont(Fonts.small)
+                    love.graphics.setColor(colors.accent)
+                    love.graphics.print("Best: " .. bestTimeStr, buttonX + buttonWidth + 20, buttonY + buttonHeight / 2 - 10)
+                end
+            end
         end
 
         -- Instructions
